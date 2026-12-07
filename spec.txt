@@ -1,7 +1,7 @@
 ---
 title: iA Markdown Spec
-version: '1.0'
-date: '2026-11-19'
+version: '1.0.1'
+date: '2026-12-07'
 commonmark-version: '0.31.2'
 gfm-version: '0.29'
 license: '[CC-BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)'
@@ -4001,8 +4001,8 @@ Photo.bmp
 ````````````````````````````````
 
 A name-only content block uses a [library path] containing no forward slash
-and no library location. To avoid interpreting ordinary prose as a name-only
-content block, its destination:
+after its optional location prefix. To avoid interpreting ordinary prose as a
+name-only content block, its filename:
 
 * may contain no more than 128 characters;
 * cannot use `ch`, `me`, `org`, or `ru` as its path extension;
@@ -4014,8 +4014,7 @@ content block, its destination:
 
 These ambiguity rules do not apply when the [library path] contains a forward
 slash. This includes absolute paths, paths beginning with `./` or `../`, and
-shortest paths containing directory components. They also do not apply to
-paths qualified by a library location.
+shortest paths containing directory components.
 
 Thus, these are paragraphs rather than content blocks:
 
