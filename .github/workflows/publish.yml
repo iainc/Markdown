@@ -45,10 +45,56 @@ jobs:
         run: |
           git -C _commonmark apply - <<'PATCH'
           diff --git a/tools/make_spec.lua b/tools/make_spec.lua
-          index 1ff19d908e..303bbf146a 100644
+          index 1ff19d908e..9e047325fa 100644
           --- a/tools/make_spec.lua
           +++ b/tools/make_spec.lua
-          @@ -58,16 +58,28 @@ local extract_references = function(doc)
+          @@ -35,6 +35,28 @@ local extract_label = function(cur)
+             return label
+           end
+
+          +local dialect_suffix = ' %(([A-Z, ]+)%)$'
+          +
+          +local anchor_details = function(node_type, label, ids)
+          +  if node_type ~= cmark.NODE_HEADING then
+          +    return to_identifier(label), label
+          +  end
+          +
+          +  local start, _, dialects = label:find(dialect_suffix)
+          +  if start then
+          +    label = label:sub(1, start - 1)
+          +  end
+          +
+          +  local base_ident = to_identifier(label)
+          +  local ident = base_ident
+          +  local suffix = 1
+          +  while ids[ident] do
+          +    ident = base_ident .. '-' .. suffix
+          +    suffix = suffix + 1
+          +  end
+          +  return ident, label, dialects
+          +end
+          +
+           local extract_references = function(doc)
+             local cur, entering, node_type
+             local refs = {}
+          @@ -44,11 +66,13 @@ local extract_references = function(doc)
+                   ((node_type == cmark.NODE_LINK and cmark.node_get_url(cur) == '@') or
+                     node_type == cmark.NODE_HEADING) then
+                 local label = extract_label(cur)
+          -      local ident = to_identifier(label)
+          -      if refs[label] then
+          +      local ident = anchor_details(node_type, label, idents)
+          +      local reference = label:lower()
+          +      if refs[reference] then
+                   warn("duplicate reference " .. label)
+          +      else
+          +        refs[reference] = ident
+                 end
+          -      refs[label] = ident
+                 if idents[ident] then
+                   warn("duplicate identifier " .. ident)
+                 end
+          @@ -58,16 +82,28 @@ local extract_references = function(doc)
              return refs
            end
            
@@ -78,7 +124,7 @@ jobs:
                end
              end
              -- now parse our cm list and return the resulting list node:
-          @@ -75,12 +87,19 @@ local make_toc = function(toc)
+          @@ -75,12 +111,19 @@ local make_toc = function(toc)
              return cmark.node_first_child(doc)
            end
            
@@ -99,26 +145,25 @@ jobs:
              end
              local opentag = '<' .. tagname .. table.concat(attribs, '') .. '>'
              local closetag = '</' .. tagname .. '>'
-          @@ -121,7 +140,7 @@ local create_anchors = function(doc, meta, to)
-                   ((node_type == cmark.NODE_LINK and cmark.node_get_url(cur) == '@') or
+          @@ -122,8 +165,7 @@ local create_anchors = function(doc, meta, to)
                      node_type == cmark.NODE_HEADING) then
            
-          -      local anchor
-          +      local anchor, dialects
-                 local label = extract_label(cur)
-                 local ident = to_identifier(label)
+                 local anchor
+          -      local label = extract_label(cur)
+          -      local ident = to_identifier(label)
+          +      local ident, label, dialects = anchor_details(node_type, extract_label(cur), html_identifiers)
                  if node_type == cmark.NODE_LINK then
-          @@ -149,7 +168,17 @@ local create_anchors = function(doc, meta, to)
+                   if format == 'latex' then
+                     anchor = make_latex({start="\\hypertarget{" .. ident .. "}{",
+          @@ -149,7 +191,15 @@ local create_anchors = function(doc, meta, to)
                        number[level] = number[level] + 1
                      end
                    end
           -        table.insert(toc, { label = label, ident = ident, level = level, number = render_number(number) })
-          +        local previous = cmark.node_previous(cur)
-          +        local extension = previous and cmark.node_get_type(previous) == cmark.NODE_HTML_BLOCK and
-          +                          cmark.node_get_literal(previous):match('^<div class="extension ([a-z]+)">%s*$')
-          +        dialects = label:match(' %(([A-Z, ]+)%)$')
           +        if dialects then
-          +          label = label:gsub(' %([A-Z, ]+%)$', '')
+          +          local previous = cmark.node_previous(cur)
+          +          local extension = previous and cmark.node_get_type(previous) == cmark.NODE_HTML_BLOCK and
+          +                            cmark.node_get_literal(previous):match('^<div class="extension ([a-z]+)">%s*$')
           +          if extension == 'gfm' then
           +            dialects = 'GFM, ' .. dialects
           +          end
@@ -127,12 +172,12 @@ jobs:
                    local num = render_number(number)
                    local section_cmds = {"\\section", "\\subsection",
                                          "\\subsubsection", "\\chapter"}
-          @@ -176,12 +205,20 @@ local create_anchors = function(doc, meta, to)
+          @@ -176,12 +226,20 @@ local create_anchors = function(doc, meta, to)
                    child = cmark.node_next(child)
                  end
                  for _,child in ipairs(children) do
           +        if dialects and child == children[#children] and cmark.node_get_type(child) == cmark.NODE_TEXT then
-          +          cmark.node_set_literal(child, (cmark.node_get_literal(child):gsub(' %([A-Z, ]+%)$', '')))
+          +          cmark.node_set_literal(child, (cmark.node_get_literal(child):gsub(dialect_suffix, '')))
           +        end
                    cmark.node_append_child(anchor, child)
                  end
@@ -149,7 +194,7 @@ jobs:
                  example = example + 1
                   -- split into two code blocks
                  local code = cmark.node_get_literal(cur)
-          @@ -214,16 +251,14 @@ local create_anchors = function(doc, meta, to)
+          @@ -214,16 +272,14 @@ local create_anchors = function(doc, meta, to)
                    cmark.node_append_child(leftcol_div, markdown_code)
                    cmark.node_append_child(rightcol_div, html_code)
                    local examplenum_div = make_html_block('div', {{'class', 'examplenum'}})
@@ -169,6 +214,23 @@ jobs:
                    end
                    example_div = make_html_block('div', {{'class', 'example'},
                                             {'id','example-' .. tostring(example)}})
+          @@ -258,12 +314,11 @@ local doc1 = cmark.parse_string(inp, cmark.OPT_DEFAULT)
+           local refs = extract_references(doc1)
+           local refblock = '\n'
+           local pluralrefblock = ''
+          -for lab, ident in pairs(refs) do
+          -  local lablow = string.lower(lab)
+          -  refblock = refblock .. '[' .. lablow .. ']: #' .. ident .. '\n'
+          -  if not (lab:match("s$") or refs[lab .. 's'] or refs[lablow .. 's']) then
+          +for label, ident in pairs(refs) do
+          +  refblock = refblock .. '[' .. label .. ']: #' .. ident .. '\n'
+          +  if not (label:match("s$") or refs[label .. 's']) then
+               -- plural form with lower priority:
+          -    pluralrefblock = pluralrefblock .. '[' .. lablow .. 's]: #' .. ident .. '\n'
+          +    pluralrefblock = pluralrefblock .. '[' .. label .. 's]: #' .. ident .. '\n'
+             end
+           end
+           refblock = refblock .. pluralrefblock
           diff --git a/tools/template.html b/tools/template.html
           index 2d77bc1004..99ace23033 100644
           --- a/tools/template.html
